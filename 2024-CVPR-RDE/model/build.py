@@ -7,6 +7,7 @@ import torch
 import torch.nn as nn 
 import torch.nn.functional as F
 from .CrossEmbeddingLayer_tse import TexualEmbeddingLayer, VisualEmbeddingLayer
+from .nta import compute_raw_noise
 
 class RDE(nn.Module):
     def __init__(self, args, num_classes=11003):
@@ -94,7 +95,15 @@ class RDE(nn.Module):
 
         images = batch['images']
         caption_ids = batch['caption_ids']
-        image_feats, atten_i, text_feats, atten_t = self.base_model(images, caption_ids)
+        use_nta = getattr(self.args, "nta_mode", "off") != "off"
+        if use_nta:
+            image_feats, atten_i, text_feats, atten_t, dense_p, dense_t = self.base_model(
+                images, caption_ids, return_dense=True
+            )
+            # Tên key không chứa "loss" để tránh bị cộng vào total_loss trong processor.py
+            ret['nta_raw_r'] = compute_raw_noise(dense_t, dense_p)
+        else:
+            image_feats, atten_i, text_feats, atten_t = self.base_model(images, caption_ids)
         
         # [SỬA 5] Sửa tương tự trong hàm forward
         i_feats = image_feats[:, 0, :].float()

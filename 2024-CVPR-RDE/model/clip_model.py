@@ -1,6 +1,7 @@
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from transformers import SiglipVisionModel, SiglipTextModel, SiglipConfig
 import logging
 
@@ -57,7 +58,22 @@ class MSigLIP(nn.Module):
 
         logger.info("Successfully loaded components with Eager Attention.")
 
-    def encode_image(self, image):
+    @torch.no_grad()
+    def dense_image(self, patches):
+        # Chiếu từng patch ảnh qua MAP head của SigLIP để cùng không gian cosine với text
+        head = getattr(self.vision_model, "vision_model", self.vision_model).head
+        attn = head.attention
+        d = attn.embed_dim
+        x = attn.out_proj(F.linear(patches, attn.in_proj_weight[2 * d:], attn.in_proj_bias[2 * d:]))
+        return (x + head.mlp(head.layernorm(x))).float()
+
+    @torch.no_grad()
+    def dense_text(self, sequence):
+        # Chiếu từng token text qua linear head của SigLIP
+        head = getattr(self.text_model, "text_model", self.text_model).head
+        return head(sequence).float()
+
+    def encode_image(self, image, return_dense=False):
         
         target_dtype = self.vision_model.dtype
         image = image.to(dtype=target_dtype)
@@ -103,9 +119,11 @@ class MSigLIP(nn.Module):
         fake_atten[:, 0, 0]  = 1.0 
         fake_atten[:, 1:, 0] = 1.0 / seq_len
 
+        if return_dense:
+            return x.float(), fake_atten.float(), self.dense_image(patches)
         return x.float(), fake_atten.float()
 
-    def encode_text(self, text):
+    def encode_text(self, text, return_dense=False):
         text = torch.clamp(text, min=0, max=self.vocab_size - 1)
         
         outputs = self.text_model(
@@ -141,9 +159,15 @@ class MSigLIP(nn.Module):
         fake_atten[:, 0, 0]  = 1.0
         fake_atten[:, 1:, 0] = 1.0 / seq_len
         
+        if return_dense:
+            return x.float(), fake_atten.float(), self.dense_text(sequence)
         return x.float(), fake_atten.float()
 
-    def forward(self, image, text):
+    def forward(self, image, text, return_dense=False):
+        if return_dense:
+            image_feats, atten_i, dense_p = self.encode_image(image, return_dense=True)
+            text_feats, atten_t, dense_t = self.encode_text(text, return_dense=True)
+            return image_feats, atten_i, text_feats, atten_t, dense_p, dense_t
         image_feats, atten_i = self.encode_image(image)
         text_feats, atten_t = self.encode_text(text)
         return image_feats, atten_i, text_feats, atten_t

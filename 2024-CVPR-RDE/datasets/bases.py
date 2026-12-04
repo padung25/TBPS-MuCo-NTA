@@ -160,6 +160,25 @@ class ImageTextDataset(Dataset):
         # Fallback to UNK if MASK doesn't exist (SentencePiece typically doesn't have [MASK])
         self.mask_id = self.tokenizer.mask_token_id if self.tokenizer.mask_token_id is not None else self.tokenizer.unk_token_id
 
+        # Khởi tạo NTA (pre-encode sau khi đã tráo câu)
+        self.nta_state = None
+        self.nta_active = False
+        if getattr(args, "nta_mode", "off") != "off":
+            from model.nta import NTAState, MSIGLIP_MASK_ID, MSIGLIP_PAD_EOS_ID, MSIGLIP_REPLACE_HIGH
+            orig_contents = []
+            max_content = self.text_length - 1
+            for _, _, _, cap in self.dataset:
+                ids = self.tokenizer(cap, add_special_tokens=False)["input_ids"][:max_content]
+                ids = [t for t in ids if MSIGLIP_PAD_EOS_ID < t < MSIGLIP_REPLACE_HIGH]
+                if not ids:
+                    ids = [MSIGLIP_MASK_ID]
+                orig_contents.append(ids)
+            self.nta_state = NTAState(
+                orig_contents, mode=args.nta_mode, rate=args.nta_rate,
+                p1=args.nta_p1, p2=args.nta_p2,
+                refresh_max_age=args.nta_refresh_max_age, seed=getattr(args, "seed", 1),
+            )
+
     def __len__(self):
         return len(self.dataset)
 
@@ -170,19 +189,25 @@ class ImageTextDataset(Dataset):
         if self.transform is not None:
             img = self.transform(img)
         
-        # 1. Tokenize
-        inputs = self.tokenizer(
-            caption, 
-            padding="max_length", 
-            truncation=self.truncate, 
-            max_length=self.text_length, 
-            return_tensors="pt"
-        )
-        caption_tokens = inputs["input_ids"].squeeze(0)
+        if self.nta_state is not None:
+            content = self.nta_state.current[index] if self.nta_active else self.nta_state.original[index]
+            caption_tokens = torch.full((self.text_length,), 1, dtype=torch.long)  # mSigLIP PAD=EOS=1
+            if content:
+                caption_tokens[:len(content)] = torch.tensor(content, dtype=torch.long)
+        else:
+            # 1. Tokenize
+            inputs = self.tokenizer(
+                caption, 
+                padding="max_length", 
+                truncation=self.truncate, 
+                max_length=self.text_length, 
+                return_tensors="pt"
+            )
+            caption_tokens = inputs["input_ids"].squeeze(0)
 
-        # 2. Text Augmentation
-        if self.txt_aug:
-            caption_tokens = self.txt_data_aug(caption_tokens)
+            # 2. Text Augmentation
+            if self.txt_aug:
+                caption_tokens = self.txt_data_aug(caption_tokens)
         
         ret = {
             'pids': pid,

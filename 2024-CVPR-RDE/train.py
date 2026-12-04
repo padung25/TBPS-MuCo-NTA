@@ -32,7 +32,9 @@ def set_seed(seed=0):
 
 if __name__ == '__main__':
     args = get_args()
-    set_seed(1+get_rank())
+    if args.nta_mode != "off" and args.txt_aug:
+        raise ValueError("Tắt --txt_aug khi bật --nta_mode để tránh cấu hình mơ hồ.")
+    set_seed(args.seed + get_rank())
     name = args.name
 
     num_gpus = int(os.environ["WORLD_SIZE"]) if "WORLD_SIZE" in os.environ else 1

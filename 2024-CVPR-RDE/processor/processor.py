@@ -212,6 +212,7 @@ def do_train(start_epoch, args, model, train_loader, evaluator, optimizer,
     # evaluator.eval(model.eval())
     # train
     sims = []
+    nta_state = getattr(train_loader.dataset, "nta_state", None)
     for epoch in range(start_epoch, num_epoch + 1):
         start_time = time.time()
         for meter in meters.values():
@@ -221,7 +222,11 @@ def do_train(start_epoch, args, model, train_loader, evaluator, optimizer,
         model.epoch = epoch
         # data_size = train_loader.dataset.__len__()
         # pred_A, pred_B  =  torch.ones(data_size), torch.ones(data_size)
-    
+
+        # Dùng câu gốc để fit GMM sạch trước khi bật NTA
+        if nta_state is not None:
+            train_loader.dataset.nta_active = False
+
         (
             pred_A,
             pred_B,
@@ -306,6 +311,9 @@ def do_train(start_epoch, args, model, train_loader, evaluator, optimizer,
             except Exception as exc:
                 logger.warning(f"Failed to dump GMM pair classifications: {exc}")
         
+        if nta_state is not None:
+            train_loader.dataset.nta_active = True
+
         model.train() 
         for n_iter, batch in enumerate(train_loader):
             batch = {k: v.to(device) for k, v in batch.items()}
@@ -314,6 +322,8 @@ def do_train(start_epoch, args, model, train_loader, evaluator, optimizer,
             batch['label_hat'] = label_hat[index.cpu()]
  
             ret = model(batch)
+            if nta_state is not None and "nta_raw_r" in ret:
+                nta_state.update(index.cpu(), ret["nta_raw_r"].cpu(), epoch)
             total_loss = sum([v for k, v in ret.items() if "loss" in k])
 
             batch_size = batch['images'].shape[0]
@@ -343,6 +353,18 @@ def do_train(start_epoch, args, model, train_loader, evaluator, optimizer,
                 tb_writer.add_scalar(k, v.avg, epoch)
 
         scheduler.step()
+        if nta_state is not None:
+            dump_epochs = getattr(args, "nta_dump_epochs", []) or []
+            if get_rank() == 0 and epoch in dump_epochs:
+                probe_path = os.path.join(args.output_dir, f"nta_probe_epoch_{epoch}.pt")
+                nta_state.save_probe(probe_path, epoch)
+                logger.info(f"NTA probe saved to {probe_path}")
+            nta_stats = nta_state.resample(epoch + 1)
+            if get_rank() == 0:
+                logger.info(f"Epoch {epoch} -> {epoch + 1} NTA: {nta_stats}")
+                tb_writer.add_scalar('nta/r_mean', nta_stats['r_mean'], epoch)
+                tb_writer.add_scalar('nta/r_std', nta_stats['r_std'], epoch)
+
         if get_rank() == 0:
             end_time = time.time()
             time_per_batch = (end_time - start_time) / (n_iter + 1)

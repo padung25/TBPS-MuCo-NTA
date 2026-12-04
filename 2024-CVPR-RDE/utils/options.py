@@ -10,6 +10,15 @@ def get_args():
     parser.add_argument("--select_ratio", default=0.3, type=float)
     parser.add_argument("--margin", default=0.1, type=float)
 
+    ######################## NTA settings ########################
+    parser.add_argument("--seed", default=1, type=int)
+    parser.add_argument("--nta_mode", default="off", choices=["off", "score", "random"])
+    parser.add_argument("--nta_rate", default=0.2, type=float)
+    parser.add_argument("--nta_p1", default=0.6, type=float)
+    parser.add_argument("--nta_p2", default=0.8, type=float)
+    parser.add_argument("--nta_refresh_max_age", default=5, type=int)
+    parser.add_argument("--nta_dump_epochs", type=int, nargs="*", default=[1, 2, 5, 20, 60])
+
     ######################## general settings ########################
     parser.add_argument("--local_rank", default=0, type=int)
     parser.add_argument("--name", default="baseline", help="experiment name to save")
