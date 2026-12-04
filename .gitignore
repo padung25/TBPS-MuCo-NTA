@@ -1,0 +1,9 @@
+﻿__pycache__/
+*.py[cod]
+logs/
+run_logs/
+*.pth
+*.pt
+.ipynb_checkpoints/
+kaggle/
+HUONG_DAN_KAGGLE.md
